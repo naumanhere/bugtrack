@@ -1,0 +1,10 @@
+import Link from "next/link";
+import { Bug, MoveUpRight } from "lucide-react";
+
+const nav = [["About", "#about"], ["Features", "#features"], ["How it works", "#how-it-works"], ["Contact", "#contact"]];
+
+export function Footer() {
+  return (
+    <footer className="bg-[#08111f] text-white"><div className="mx-auto max-w-[1160px] px-5 sm:px-8"><div className="grid gap-10 py-14 sm:grid-cols-[1.5fr_.7fr_.8fr] sm:py-16"><div><Link href="#home" className="inline-flex items-center gap-2.5"><span className="grid size-9 place-items-center rounded-xl bg-cyan-300 text-[#07111f]"><Bug size={19} strokeWidth={2.4} /></span><span className="text-[17px] font-semibold tracking-tight">bugtrack<span className="text-cyan-300">.ai</span></span></Link><p className="mt-4 max-w-[320px] text-[13px] leading-6 text-slate-400">AI-assisted development, testing and bug tracking in one connected workflow.</p></div><div><h2 className="mb-4 text-[11px] font-semibold uppercase tracking-[.16em] text-slate-300">Explore</h2><div className="grid gap-3">{nav.map(([label, href]) => <a key={label} href={href} className="w-fit text-[12px] text-slate-400 transition hover:text-white">{label}</a>)}</div></div><div><h2 className="mb-4 text-[11px] font-semibold uppercase tracking-[.16em] text-slate-300">Platform</h2><div className="grid gap-3">{[["AI development", "#features"], ["Testing workspace", "#features"], ["Bug tracking", "#features"], ["GitHub workflow", "#features"]].map(([label, href]) => <a key={label} href={href} className="w-fit text-[12px] text-slate-400 transition hover:text-white">{label}</a>)}</div></div></div><div className="flex flex-col gap-3 border-t border-white/[0.08] py-5 text-[11px] text-slate-500 sm:flex-row sm:items-center sm:justify-between"><span>© {new Date().getFullYear()} BugTrack AI. All rights reserved.</span><a href="#contact" className="inline-flex items-center gap-1.5 text-slate-400 hover:text-white">Contact information coming soon <MoveUpRight size={12} /></a></div></div></footer>
+  );
+}
