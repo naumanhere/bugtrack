@@ -20,6 +20,7 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="en" className={cn("font-sans", geist.variable)}>
+      <head><script dangerouslySetInnerHTML={{ __html: `try{const t=localStorage.getItem('bugtrack-theme');if(t==='dark')document.documentElement.classList.add('dark')}catch{}` }} /></head>
       <body>{children}</body>
     </html>
   );

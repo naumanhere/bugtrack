@@ -6,6 +6,12 @@
 
 :root {
   color-scheme: light;
+  --brand: #a8e6a3;
+  --brand-accent: #c9ef78;
+  --brand-strong: #487d39;
+  --field: #ffffff;
+  --section-contrast: #f6f8f4;
+  --section-contrast-text: #171b16;
   --font-sans: Arial, Helvetica, sans-serif;
   font-family: Arial, Helvetica, sans-serif;
   --background: oklch(1 0 0);
@@ -95,17 +101,22 @@ body {
 }
 
 .dark {
-  --background: oklch(0.145 0 0);
+  color-scheme: dark;
+  --brand-strong: #c9ef78;
+  --field: #171a17;
+  --section-contrast: #111411;
+  --section-contrast-text: #f7faf5;
+  --background: #090b09;
   --foreground: oklch(0.985 0 0);
-  --card: oklch(0.205 0 0);
+  --card: #151815;
   --card-foreground: oklch(0.985 0 0);
   --popover: oklch(0.205 0 0);
   --popover-foreground: oklch(0.985 0 0);
   --primary: oklch(0.922 0 0);
   --primary-foreground: oklch(0.205 0 0);
-  --secondary: oklch(0.269 0 0);
+  --secondary: #202420;
   --secondary-foreground: oklch(0.985 0 0);
-  --muted: oklch(0.269 0 0);
+  --muted: #202420;
   --muted-foreground: oklch(0.708 0 0);
   --accent: oklch(0.269 0 0);
   --accent-foreground: oklch(0.985 0 0);
@@ -127,6 +138,15 @@ body {
   --sidebar-border: oklch(1 0 0 / 10%);
   --sidebar-ring: oklch(0.556 0 0);
 }
+
+html, body { transition: background-color .2s ease, color .2s ease; }
+.auth-shell { background: radial-gradient(ellipse at 50% 0%, color-mix(in srgb, var(--brand) 22%, transparent), transparent 55%), var(--background); }
+.dark main section { background-color: var(--background); color: var(--foreground); }
+.dark main section[class*="section-contrast"] { background-color: var(--section-contrast); }
+.dark main section [class*="bg-white"], .dark main section [class*="bg-slate-50"] { background-color: var(--card); }
+.dark main section [class*="text-slate-950"], .dark main section [class*="text-slate-900"], .dark main section [class*="text-slate-800"], .dark main section [class*="text-slate-700"] { color: #e8eee6; }
+.dark main section [class*="text-slate-600"], .dark main section [class*="text-slate-500"] { color: #aab3a8; }
+.dark main section [class*="border-slate-200"], .dark main section [class*="border-slate-100"] { border-color: #303630; }
 
 @layer base {
   * {
