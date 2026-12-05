@@ -2,6 +2,7 @@
 
 import { z } from "zod";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
+import { roleHome, roleSchema } from "@/lib/auth/roles";
 
 const credentialsSchema = z.object({ email: z.email(), password: z.string().min(1) });
 
@@ -24,5 +25,16 @@ export async function signIn(email: string, password: string) {
     return { error: "We could not verify your session. Please sign in again." };
   }
 
-  return { destination: "/dashboard" };
+  const { data: profile, error: profileError } = await supabase
+    .from("profiles")
+    .select("role, approval_status")
+    .eq("id", userId)
+    .maybeSingle();
+  if (profileError) {
+    await supabase.auth.signOut();
+    return { error: "We could not load your account access. Please try again shortly." };
+  }
+
+  const role = roleSchema.safeParse(profile?.role);
+  return { destination: role.success && profile?.approval_status === "approved" ? roleHome[role.data] : "/account-pending" };
 }

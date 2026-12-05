@@ -1,7 +1,8 @@
+import { redirect } from "next/navigation";
 import { requireRole } from "@/lib/auth/server";
-import { DashboardShell } from "@/components/dashboard/dashboard-shell";
+import { roleHome } from "@/lib/auth/roles";
 
 export default async function TesterDashboardPage() {
-  const profile = await requireRole("tester");
-  return <DashboardShell role="tester" fullName={profile.full_name} email={profile.user.email} />;
+  await requireRole("tester");
+  redirect(roleHome.tester);
 }

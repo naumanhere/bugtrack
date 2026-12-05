@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import type { Database } from "@/lib/supabase/database.types";
 import { getSupabaseConfig } from "@/lib/supabase/config";
 import { RECOVERY_COOKIE } from "@/lib/auth/recovery";
+import { roleHome, roleSchema } from "@/lib/auth/roles";
 
 
 export async function GET(request: NextRequest) {
@@ -49,7 +50,14 @@ export async function GET(request: NextRequest) {
 
     const { data } = await supabase.auth.getClaims();
     if (!data?.claims?.sub) return responseFor("/login?error=callback");
-    return finish("/dashboard");
+    const { data: profile, error: profileError } = await supabase
+      .from("profiles")
+      .select("role, approval_status")
+      .eq("id", data.claims.sub)
+      .maybeSingle();
+    if (profileError) return responseFor("/login?error=callback");
+    const role = roleSchema.safeParse(profile?.role);
+    return finish(role.success && profile?.approval_status === "approved" ? roleHome[role.data] : "/account-pending");
   } catch {
     return responseFor("/login?error=callback");
   }
