@@ -2,17 +2,20 @@
 
 import dynamic from "next/dynamic";
 import Link from "next/link";
-import { useMemo, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import {
-  Activity, AlertTriangle, ArrowRight, Bell, Bug, Check, CheckSquare,
-  ChevronRight, CircleCheck, Clock3, Code2, Download, FileCode2, Files,
+  Activity, ArrowRight, Bell, Bug, CheckSquare,
+  ChevronRight, CircleCheck, Clock3, Code2, FileCode2,
   FlaskConical, FolderKanban, GitBranch, Inbox, ListTodo, LockKeyhole,
   MessageSquare, Plus, Search, Send, Settings2, ShieldCheck, Sparkles, Terminal,
-  Users, X,
 } from "lucide-react";
 import type { AppRole } from "@/lib/auth/roles";
 import { dashboardSections, type DashboardSection } from "@/lib/dashboard/navigation";
 import { ThemeToggle } from "@/components/theme-toggle";
+import { WorkspaceRecords } from "@/components/dashboard/workspace-records";
+import { ProjectFiles } from "@/components/dashboard/project-files";
+import { TeamDirectory } from "@/components/dashboard/team-directory";
+import { TaskAssignments } from "@/components/dashboard/task-assignments";
 
 const MonacoEditor = dynamic(() => import("@monaco-editor/react"), {
   ssr: false,
@@ -68,6 +71,9 @@ function EmptyState({ icon: Icon, title, description, action }: { icon: typeof F
 }
 
 function Overview({ role }: { role: AppRole }) {
+  const [metrics, setMetrics] = useState<Record<string, number | null> | null>(null);
+  const [metricsError, setMetricsError] = useState("");
+  useEffect(() => { let active = true; void fetch("/api/workspace/stats", { cache: "no-store" }).then(async (r) => { const j = await r.json(); if (!r.ok) throw new Error(j.error); if (j.partial) throw new Error("Some workspace metrics are unavailable. Confirm the migration and data access."); if (active) setMetrics(j.data); }).catch((e) => { if (active) setMetricsError(e instanceof Error ? e.message : "Metrics unavailable."); }); return () => { active = false; }; }, []);
   const sections = dashboardSections[role];
   const links = quickLinks[role];
   const labels = quickLabels[role];
@@ -80,8 +86,8 @@ function Overview({ role }: { role: AppRole }) {
       <section aria-label="Workspace metrics" className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         {overviewStats[role].map(({ label, icon: Icon }) => <article key={label} className="rounded-xl border border-[var(--border)] bg-[var(--card)] p-4">
           <div className="flex items-center justify-between"><p className="text-xs font-medium text-[var(--muted-foreground)]">{label}</p><Icon size={17} className="text-[var(--brand-strong)]" /></div>
-          <p className="mt-4 text-2xl font-semibold text-[var(--muted-foreground)]">—</p>
-          <p className="mt-1 text-[10px] text-[var(--muted-foreground)]">No live data connected</p>
+          <p className="mt-4 text-2xl font-semibold">{metricFor(label, metrics) ?? (metricsError ? "!" : "…")}</p>
+          <p className="mt-1 text-[10px] text-[var(--muted-foreground)]">{metricsError ? "Unable to load live data" : "Live workspace data"}</p>
         </article>)}
       </section>
 
@@ -105,94 +111,69 @@ function Overview({ role }: { role: AppRole }) {
       </section>
 
       <section className="grid gap-4 xl:grid-cols-3">
-        <InfoCard icon={FolderKanban} title="Recent projects" message="Projects will appear here when project data is connected." />
-        <InfoCard icon={CheckSquare} title="Work in progress" message="Task status and team progress are not connected yet." />
-        <InfoCard icon={Inbox} title="Recent submissions" message="Submissions will appear here after the workflow is connected." />
+        <RecentWorkspaceCard icon={FolderKanban} title="Recent projects" resource="projects" />
+        <RecentWorkspaceCard icon={CheckSquare} title="Work in progress" resource="tasks" />
+        <RecentWorkspaceCard icon={Inbox} title="Recent submissions" resource="submissions" />
       </section>
     </div>
   );
+}
+
+function metricFor(label: string, metrics: Record<string, number | null> | null) {
+  if (!metrics) return null;
+  const map: Record<string, string> = { "Total projects": "totalProjects", "Active projects": "activeProjects", "Completed projects": "completedProjects", "Developers": "developers", "Testers": "testers", "Active tasks": "inProgressTasks", "In progress": "inProgressTasks", "Completed tasks": "completedTasks", "Pending tasks": "pendingTasks", "Assigned tasks": "totalTasks", "Pending tests": "notRunTests", "Completed tests": "passedTests", "Pending submissions": "pendingSubmissions", "Reported bugs": "openBugs" };
+  return metrics[map[label] || "totalTasks"];
+}
+
+function ProgressMetrics() {
+  const [data,setData]=useState<Record<string,number|null>|null>(null);
+  useEffect(()=>{let active=true;void fetch("/api/workspace/stats",{cache:"no-store"}).then(async r=>{const j=await r.json();if(!r.ok)throw Error();if(active)setData(j.data);}).catch(()=>active&&setData(null));return()=>{active=false;};},[]);
+  const rows=[["Total tasks","totalTasks"],["Pending","pendingTasks"],["In progress","inProgressTasks"],["Completed","completedTasks"],["Pending submissions","pendingSubmissions"],["Open bugs","openBugs"]] as const;
+  return <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">{rows.map(([label,key])=><div key={key} className="rounded-lg bg-[var(--muted)] p-3"><p className="text-[10px] text-[var(--muted-foreground)]">{label}</p><p className="mt-1 text-lg font-semibold">{data?.[key]??"—"}</p></div>)}</div>;
 }
 
 function roleHomePath(role: AppRole) {
   return `/dashboard/${role}`;
 }
 
-function InfoCard({ icon: Icon, title, message }: { icon: typeof FolderKanban; title: string; message: string }) {
-  return <article className="rounded-xl border border-[var(--border)] bg-[var(--card)] p-5"><div className="flex items-center gap-2"><Icon size={16} className="text-[var(--brand-strong)]" /><h3 className="text-sm font-semibold">{title}</h3></div><p className="mt-4 text-xs leading-5 text-[var(--muted-foreground)]">{message}</p></article>;
-}
-
-function WorkspaceForm({ kind, onClose }: { kind: "project" | "task" | "bug" | "submission"; onClose: () => void }) {
-  const [notice, setNotice] = useState("");
-  const titles = { project: "New project", task: "New task", bug: "Report a bug", submission: "Prepare a submission" };
-  const fieldClass = "mt-1 h-10 w-full rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 text-sm outline-none focus:border-[var(--brand-strong)]";
-
-  return <div className="fixed inset-0 z-[70] grid place-items-center bg-black/45 p-4" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
-    <section role="dialog" aria-modal="true" aria-labelledby="workspace-form-title" className="max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-2xl border border-[var(--border)] bg-[var(--card)] p-5 shadow-2xl sm:p-6">
-      <div className="flex items-start justify-between gap-4"><div><p className="text-xs font-medium text-[var(--brand-strong)]">Workspace form</p><h2 id="workspace-form-title" className="mt-1 text-lg font-semibold">{titles[kind]}</h2></div><button type="button" onClick={onClose} aria-label="Close form" className="grid size-8 place-items-center rounded-lg hover:bg-[var(--muted)]"><X size={17} /></button></div>
-      <form className="mt-5 space-y-4" onSubmit={(event) => { event.preventDefault(); setNotice("This form is ready for the next data module, but it is not connected to storage. Nothing was saved."); }}>
-        <label className="block text-xs font-medium">{kind === "project" ? "Project name" : kind === "task" ? "Task title" : kind === "bug" ? "Bug title" : "Submission title"}<input required maxLength={120} className={fieldClass} placeholder="Enter a title" /></label>
-        {kind === "bug" && <label className="block text-xs font-medium">Severity<select className={fieldClass} defaultValue=""><option value="" disabled>Select severity</option><option>Low</option><option>Medium</option><option>High</option><option>Critical</option></select></label>}
-        {kind === "project" && <label className="block text-xs font-medium">Status<select className={fieldClass} defaultValue="Planning"><option>Planning</option><option>Active</option><option>On hold</option></select></label>}
-        {kind === "project" && <label className="block text-xs font-medium">Project members<select className={fieldClass} defaultValue=""><option value="">No team members are loaded</option></select></label>}
-        {(kind === "task" || kind === "bug" || kind === "submission") && <label className="block text-xs font-medium">Project<select required className={fieldClass} defaultValue=""><option value="" disabled>No project records are connected</option></select></label>}
-        {kind === "task" && <div className="grid gap-3 sm:grid-cols-2"><label className="block text-xs font-medium">Priority<select className={fieldClass} defaultValue="Medium"><option>Low</option><option>Medium</option><option>High</option><option>Urgent</option></select></label><label className="block text-xs font-medium">Due date<input type="date" className={fieldClass} /></label></div>}
-        {kind === "bug" && <div className="grid gap-3 sm:grid-cols-2"><label className="block text-xs font-medium">Priority<select className={fieldClass} defaultValue="Medium"><option>Low</option><option>Medium</option><option>High</option></select></label><label className="block text-xs font-medium">Related task<input className={fieldClass} placeholder="Task ID (optional)" /></label></div>}
-        {kind === "bug" && <div className="grid gap-3 sm:grid-cols-2"><label className="block text-xs font-medium">Expected result<textarea required rows={3} className={`${fieldClass} h-auto py-2`} /></label><label className="block text-xs font-medium">Actual result<textarea required rows={3} className={`${fieldClass} h-auto py-2`} /></label></div>}
-        {kind === "bug" && <label className="block text-xs font-medium">Steps to reproduce<textarea required rows={3} className={`${fieldClass} h-auto py-2`} placeholder="1. …" /></label>}
-        {kind === "task" && <div className="grid gap-3 sm:grid-cols-2"><label className="block text-xs font-medium">Assign developer<select className={fieldClass} defaultValue=""><option value="">No team members loaded</option></select></label><label className="block text-xs font-medium">Assign tester<select className={fieldClass} defaultValue=""><option value="">No team members loaded</option></select></label></div>}
-        {(kind === "bug" || kind === "submission") && <label className="block text-xs font-medium">Related task<input className={fieldClass} placeholder="Optional task reference" /></label>}
-        <label className="block text-xs font-medium">{kind === "submission" ? "Work summary" : "Description"}<textarea required rows={4} className={`${fieldClass} h-auto py-2`} placeholder="Add context for the team" /></label>
-        {notice && <p role="status" className="rounded-lg bg-[var(--muted)] p-3 text-xs leading-5 text-[var(--muted-foreground)]">{notice}</p>}
-        <div className="flex justify-end gap-2 border-t border-[var(--border)] pt-4"><button type="button" onClick={onClose} className="h-9 rounded-lg border border-[var(--border)] px-3 text-xs font-medium hover:bg-[var(--muted)]">Close</button><button className="h-9 rounded-lg bg-[var(--brand)] px-4 text-xs font-semibold text-[#172314]">Review form</button></div>
-      </form>
-    </section>
-  </div>;
+function RecentWorkspaceCard({ icon: Icon, title, resource }: { icon: typeof FolderKanban; title: string; resource: "projects"|"tasks"|"submissions" }) {
+  const [items,setItems]=useState<Array<{id:string;name?:string;title?:string;status?:string;created_at?:string}>>([]);
+  const [error,setError]=useState(false);
+  useEffect(()=>{let active=true;void fetch(`/api/workspace/${resource}`,{cache:"no-store"}).then(async r=>{const j=await r.json();if(!r.ok)throw Error();if(active)setItems((j.data||[]).slice(0,3));}).catch(()=>active&&setError(true));return()=>{active=false;};},[resource]);
+  return <article className="rounded-xl border border-[var(--border)] bg-[var(--card)] p-5"><div className="flex items-center gap-2"><Icon size={16} className="text-[var(--brand-strong)]"/><h3 className="text-sm font-semibold">{title}</h3></div>{error?<p className="mt-4 text-xs text-[var(--muted-foreground)]">Data could not be loaded.</p>:items.length?<ul className="mt-4 space-y-3">{items.map(item=><li key={item.id} className="flex items-center justify-between gap-3 text-xs"><span className="truncate font-medium">{item.name||item.title||"Workspace record"}</span><span className="shrink-0 text-[10px] text-[var(--muted-foreground)]">{item.status||"—"}</span></li>)}</ul>:<p className="mt-4 text-xs text-[var(--muted-foreground)]">No records yet.</p>}</article>;
 }
 
 function WorkspacePage({ section, role, fullName, email }: { section: DashboardSection; role: AppRole; fullName: string | null; email: string | null }) {
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState("All status");
-  const [activeTab, setActiveTab] = useState(() => section.kind === "tasks"
-    ? "All tasks"
-    : section.kind === "team"
-      ? "All members"
-      : section.kind === "submissions"
-        ? "All submissions"
-        : "Overview");
-  const [formKind, setFormKind] = useState<"project" | "task" | "bug" | "submission" | null>(null);
-  const filterLabels = useMemo(() => ["All status", "Pending", "In progress", "Submitted", "Completed"], []);
+  const filterLabels = useMemo(() => section.kind==="projects"?["All status","Planning","Active","On Hold","Completed","Archived"]:section.kind==="tasks"?["All status","Pending","Assigned","In Progress","Submitted","Under Review","Approved","Rejected","Completed"]:section.kind==="submissions"?["All status","Pending","Approved","Rejected"]:section.kind==="bugs"?["All status","Open","In Progress","Resolved","Closed","Reopened"]:["All status","Not Run","Passed","Failed","Blocked"],[section.kind]);
   const searchBox = <label className="flex h-10 min-w-[190px] flex-1 items-center gap-2 rounded-lg border border-[var(--border)] bg-[var(--card)] px-3 text-[var(--muted-foreground)] sm:max-w-xs"><Search size={15} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder={`Search ${section.label.toLowerCase()}`} className="w-full bg-transparent text-xs text-[var(--foreground)] outline-none placeholder:text-[var(--muted-foreground)]" /></label>;
   const filterBox = <select aria-label="Filter status" value={filter} onChange={(event) => setFilter(event.target.value)} className="h-10 rounded-lg border border-[var(--border)] bg-[var(--card)] px-3 text-xs outline-none">{filterLabels.map((label) => <option key={label}>{label}</option>)}</select>;
-  const createButton = (kind: "project" | "task" | "bug" | "submission", label: string) => <button type="button" onClick={() => setFormKind(kind)} className="inline-flex h-10 items-center gap-2 rounded-lg bg-[var(--brand)] px-3.5 text-xs font-semibold text-[#172314] transition hover:brightness-95"><Plus size={15} />{label}</button>;
 
   return <div className="space-y-6">
     <header className="flex flex-wrap items-end justify-between gap-4"><div><div className="flex items-center gap-2 text-[11px] font-medium text-[var(--brand-strong)]"><span className="rounded-full bg-[var(--brand)]/25 px-2.5 py-1">{roleLabels[role]} workspace</span><ChevronRight size={13} /><span className="text-[var(--muted-foreground)]">{section.group}</span></div><h2 className="mt-3 text-2xl font-semibold tracking-tight">{section.label}</h2><p className="mt-1 max-w-2xl text-sm leading-6 text-[var(--muted-foreground)]">{section.description}</p></div>
-      {section.kind === "projects" && role === "administrator" && createButton("project", "New project")}
-      {section.kind === "tasks" && role === "administrator" && createButton("task", section.slug === "assign-tasks" ? "Prepare assignment" : "New task")}
-      {section.kind === "bugs" && createButton("bug", "New bug report")}
-      {section.kind === "submissions" && role !== "administrator" && createButton("submission", role === "tester" ? "Prepare test report" : "Prepare submission")}
     </header>
 
     {section.kind === "overview" ? <Overview role={role} /> : <>
       {(section.kind === "projects" || section.kind === "tasks" || section.kind === "team" || section.kind === "submissions" || section.kind === "files" || section.kind === "bugs") && <div className="flex flex-wrap items-center gap-2">{searchBox}{filterBox}</div>}
-      {section.kind === "projects" && <EmptyState icon={FolderKanban} title={search ? "No matching projects" : "No projects connected"} description={search ? "Clear the search or connect project data to find a project." : "Project creation and lists will use the project data module. No sample projects are shown."} action={role === "administrator" ? createButton("project", "Prepare a project") : undefined} />}
-      {section.kind === "tasks" && <div className="space-y-4"><div className="flex flex-wrap gap-2">{["All tasks", "Pending", "Assigned", "In progress", "Submitted", "Under review", "Approved", "Rejected", "Completed"].map((tab) => <button type="button" key={tab} onClick={() => setActiveTab(tab)} className={`rounded-full border px-3 py-1.5 text-[11px] ${activeTab === tab ? "border-[var(--brand-strong)] bg-[var(--brand)]/25 font-semibold" : "border-[var(--border)] text-[var(--muted-foreground)] hover:bg-[var(--muted)]"}`}>{tab}</button>)}</div><EmptyState icon={ListTodo} title={search ? "No matching tasks" : "No task records yet"} description={`The ${activeTab.toLowerCase()} task view is ready. Task records and assignments are not connected, so nothing has been added here.`} action={role === "administrator" ? createButton("task", "Prepare a task") : undefined} /></div>}
-      {section.kind === "team" && <div className="space-y-4"><div className="flex gap-2">{["All members", "Testers", "Developers"].map((tab) => <button type="button" key={tab} onClick={() => setActiveTab(tab)} className={`rounded-lg px-3 py-2 text-xs font-medium ${activeTab === tab ? "bg-[var(--brand)]/30" : "border border-[var(--border)] hover:bg-[var(--muted)]"}`}>{tab}</button>)}</div><EmptyState icon={Users} title="Team directory is empty" description="No team records are loaded from the current profile access. Member management will use the authorized role-management workflow; no sample users are shown." /></div>}
-      {section.kind === "submissions" && <div className="space-y-4"><div className="flex flex-wrap gap-2">{["All submissions", "Pending review", "Approved", "Needs changes"].map((tab) => <button type="button" key={tab} onClick={() => setActiveTab(tab)} className={`rounded-full border px-3 py-1.5 text-[11px] ${activeTab === tab ? "border-[var(--brand-strong)] bg-[var(--brand)]/25 font-semibold" : "border-[var(--border)] text-[var(--muted-foreground)] hover:bg-[var(--muted)]"}`}>{tab}</button>)}</div><EmptyState icon={Inbox} title="No submissions yet" description="Developer and tester submissions will appear here when the submission workflow is connected. Review controls will be available alongside real records." />{role === "administrator" && <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--border)] bg-[var(--card)] p-4"><div><p className="text-xs font-semibold">Submission review actions</p><p className="mt-1 text-[10px] text-[var(--muted-foreground)]">Choose a real submission to review when submission records are connected.</p></div><div className="flex gap-2"><button type="button" disabled className="h-9 rounded-lg border border-[var(--border)] px-3 text-xs font-medium opacity-50">Request changes</button><button type="button" disabled className="h-9 rounded-lg bg-[var(--brand)] px-3 text-xs font-semibold text-[#172314] opacity-50">Approve work</button></div></div>}</div>}
-      {section.kind === "files" && <EmptyState icon={Files} title={search ? "No matching files" : "No project files loaded"} description="The file browser is prepared for project storage. File upload, download, and access checks will be connected in Module 10." action={<button type="button" disabled className="inline-flex h-9 items-center gap-2 rounded-lg border border-[var(--border)] px-3 text-xs font-medium opacity-50" title="Storage integration is planned for Module 10"><Download size={14} />Download unavailable</button>} />}
-      {section.kind === "progress" && <div className="grid gap-4 xl:grid-cols-[1.2fr_.8fr]"><div className="rounded-xl border border-[var(--border)] bg-[var(--card)] p-5"><h3 className="text-sm font-semibold">Team delivery</h3><p className="mt-1 text-xs text-[var(--muted-foreground)]">Progress will be calculated from real assigned and completed work.</p><div className="mt-5"><EmptyState icon={Activity} title="Progress data is not connected" description="Connect project and task records to see team progress here." /></div></div><div className="rounded-xl border border-[var(--border)] bg-[var(--card)] p-5"><h3 className="text-sm font-semibold">Recent activity</h3><p className="mt-1 text-xs text-[var(--muted-foreground)]">No activity feed is connected yet.</p><div className="mt-5"><EmptyState icon={Clock3} title="No recent updates" description="Real changes will appear when activity tracking is available." /></div></div></div>}
+      {section.kind === "projects" && <WorkspaceRecords resource="projects" role={role} search={search} status={filter} />}
+      {section.kind === "tasks" && <><WorkspaceRecords resource="tasks" role={role} search={search} status={filter} />{section.slug === "assign-tasks" && role === "administrator" && <TaskAssignments />}</>}
+      {section.kind === "team" && role === "administrator" && <TeamDirectory />}
+      {section.kind === "submissions" && <WorkspaceRecords resource="submissions" role={role} search={search} status={filter} />}
+      {section.kind === "files" && <ProjectFiles role={role} />}
+      {section.kind === "progress" && <div className="grid gap-4 xl:grid-cols-[1.2fr_.8fr]"><div className="rounded-xl border border-[var(--border)] bg-[var(--card)] p-5"><h3 className="text-sm font-semibold">Team delivery</h3><p className="mt-1 text-xs text-[var(--muted-foreground)]">Counts below come from workspace records visible to your account.</p><div className="mt-5"><ProgressMetrics /></div></div><div className="rounded-xl border border-[var(--border)] bg-[var(--card)] p-5"><h3 className="text-sm font-semibold">Recent activity</h3><p className="mt-1 text-xs text-[var(--muted-foreground)]">No activity feed is connected yet.</p><div className="mt-5"><EmptyState icon={Clock3} title="No recent updates" description="Real changes will appear when activity tracking is available." /></div></div></div>}
       {section.kind === "github" && <div className="grid gap-4 xl:grid-cols-[.85fr_1.15fr]"><article className="rounded-xl border border-[var(--border)] bg-[var(--card)] p-5"><div className="flex items-center gap-3"><span className="grid size-10 place-items-center rounded-xl bg-[var(--muted)]"><GitBranch size={21} /></span><div><h3 className="text-sm font-semibold">GitHub connection</h3><p className="mt-1 text-xs text-[var(--muted-foreground)]">Not connected</p></div></div><p className="mt-5 text-xs leading-5 text-[var(--muted-foreground)]">Repository access will be added in Module 14. This page does not connect or send data to GitHub.</p><button disabled className="mt-5 h-9 rounded-lg border border-[var(--border)] px-3 text-xs font-medium opacity-50">Connect repository</button></article><EmptyState icon={GitBranch} title="Repository details are unavailable" description="Repository, branch, and commit information will appear here after the GitHub integration is built." /></div>}
       {section.kind === "notifications" && <EmptyState icon={Bell} title="You’re all caught up" description="There are no notification records. Realtime and persistent notifications are planned for Module 13." />}
       {section.kind === "settings" && <SettingsPanel fullName={fullName} email={email} role={role} />}
       {section.kind === "code" && <CodeViewer />}
       {section.kind === "editor" && <CodeEditor />}
-      {section.kind === "testing" && <TestingPanel role={role} />}
-      {section.kind === "bugs" && <BugPanel search={search} createButton={createButton} />}
+      {section.kind === "testing" && !(role === "tester" && section.slug === "test-results") && <TestingPanel role={role} />}
+      {section.kind === "bugs" && <WorkspaceRecords resource="bugs" role={role} search={search} status={filter} />}
+      {section.kind === "testing" && role === "tester" && section.slug === "test-results" && <WorkspaceRecords resource="test-results" role={role} search={search} />}
       {section.kind === "ai" && <AiPanel />}
       {section.kind === "diff" && <DiffPanel />}
       {section.kind === "execution" && <ExecutionPanel />}
     </>}
-    {formKind && <WorkspaceForm kind={formKind} onClose={() => setFormKind(null)} />}
   </div>;
 }
 
@@ -231,14 +212,6 @@ function TestingPanel({ role }: { role: AppRole }) {
   const [suite, setSuite] = useState("Playwright");
   const [activeTab, setActiveTab] = useState("Results");
   return <div className="space-y-4"><section className="rounded-xl border border-[var(--border)] bg-[var(--card)] p-5"><div className="flex flex-wrap items-center justify-between gap-3"><div><h3 className="text-sm font-semibold">Testing workspace</h3><p className="mt-1 text-xs text-[var(--muted-foreground)]">{role === "tester" ? "Prepare test runs and review outcomes." : "Testing and debugging interface."}</p></div><div className="flex gap-2">{["Playwright", "Vitest"].map((name) => <button type="button" key={name} onClick={() => setSuite(name)} className={`rounded-lg px-3 py-2 text-xs font-medium ${suite === name ? "bg-[var(--brand)]/30" : "border border-[var(--border)] hover:bg-[var(--muted)]"}`}>{name}</button>)}</div></div><div className="mt-5 flex flex-wrap items-center gap-2"><button type="button" disabled title="Test execution integration is planned for Module 12" className="inline-flex h-9 items-center gap-2 rounded-lg bg-[var(--brand)] px-3 text-xs font-semibold text-[#172314] opacity-50"><FlaskConical size={14} />Run {suite} tests</button><span className="inline-flex items-center gap-2 rounded-full bg-[var(--muted)] px-2.5 py-1 text-[10px] text-[var(--muted-foreground)]"><span className="size-1.5 rounded-full bg-amber-500" />Runner not connected</span></div><div className="mt-5 flex border-b border-[var(--border)]">{["Results", "Output", "Errors"].map((tab) => <button type="button" key={tab} onClick={() => setActiveTab(tab)} className={`border-b-2 px-3 py-2 text-xs ${activeTab === tab ? "border-[var(--brand-strong)] font-semibold" : "border-transparent text-[var(--muted-foreground)]"}`}>{tab}</button>)}</div><div className="mt-4 rounded-lg bg-[#111613] px-4 py-5 font-mono text-xs text-white/65"><p className="text-white/40">{suite} · {activeTab.toLowerCase()}</p><p className="mt-3">No {activeTab.toLowerCase()} available. A test runner has not been connected.</p></div></section></div>;
-}
-
-function BugPanel({ search, createButton }: { search: string; createButton: (kind: "project" | "task" | "bug" | "submission", label: string) => React.ReactNode }) {
-  return <section className="grid gap-4 xl:grid-cols-[1fr_.8fr]"><div><EmptyState icon={Bug} title={search ? "No matching bug reports" : "No bug reports yet"} description="Bug reports will be listed here after the reporting workflow is connected." action={createButton("bug", "Prepare a bug report")} /></div><article className="rounded-xl border border-[var(--border)] bg-[var(--card)] p-5"><div className="flex items-center gap-2"><AlertTriangle size={16} className="text-amber-500" /><h3 className="text-sm font-semibold">Report checklist</h3></div><ul className="mt-4 space-y-3 text-xs text-[var(--muted-foreground)]"><Checklist>Describe what happened</Checklist><Checklist>Include clear reproduction steps</Checklist><Checklist>Compare expected and actual results</Checklist><Checklist>Select severity and priority</Checklist></ul><p className="mt-4 rounded-lg bg-[var(--muted)] p-3 text-[10px] leading-5">The form validates in your browser. It will not submit or save until bug data access is connected.</p></article></section>;
-}
-
-function Checklist({ children }: { children: React.ReactNode }) {
-  return <li className="flex items-center gap-2"><Check size={14} className="text-[var(--brand-strong)]" />{children}</li>;
 }
 
 function AiPanel() {
