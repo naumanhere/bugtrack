@@ -11,7 +11,7 @@ type Project = Stamp & { id: string; name: string; description: string; status: 
 type ProjectMember = { id: string; project_id: string; user_id: string; assigned_by: string; created_at: string };
 type Task = Stamp & { id: string; project_id: string; title: string; description: string; priority: string; status: string; created_by: string; due_date: string | null };
 type TaskAssignment = { id: string; task_id: string; user_id: string; assigned_by: string; assignment_type: string; created_at: string };
-type Submission = Stamp & { id: string; task_id: string; project_id: string; submitted_by: string; submission_type: string; description: string; status: string; feedback: string | null; reviewed_by: string | null; reviewed_at: string | null };
+type Submission = Stamp & { id: string; task_id: string; project_id: string; submitted_by: string; submission_type: string; description: string; status: string; feedback: string | null; reviewed_by: string | null; reviewed_at: string | null; withdrawn_at: string | null; withdrawn_by: string | null };
 type BugReport = Stamp & { id: string; project_id: string; task_id: string | null; reported_by: string; title: string; description: string; severity: string; priority: string; steps_to_reproduce: string; expected_result: string; actual_result: string; status: string; assigned_to: string | null };
 type TestResult = { id: string; project_id: string; task_id: string | null; tester_id: string; title: string; description: string; status: string; notes: string; created_at: string };
 type ProjectFile = Stamp & { id: string; project_id: string; uploaded_by: string; file_name: string; storage_path: string; file_type: string; file_size: number; folder_path: string };
@@ -39,6 +39,8 @@ export type Database = {
     Functions: {
       create_workspace_submission: { Args: { p_task_id: string; p_submission_type: string; p_description: string }; Returns: unknown };
       submit_workspace_work: { Args: { p_task_id: string; p_submission_type: string; p_description: string; p_file_ids?: string[] }; Returns: unknown };
+      withdraw_workspace_submission: { Args: { p_submission_id: string }; Returns: unknown };
+      delete_workspace_project_safely: { Args: { target_project: string }; Returns: boolean };
       review_workspace_submission: { Args: { p_submission_id: string; p_status: string; p_feedback: string | null }; Returns: unknown };
       delete_workspace_task_safely: { Args: { target_task: string }; Returns: boolean };
     };

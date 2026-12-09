@@ -65,9 +65,16 @@ export async function GET(request:Request,{params}:{params:Promise<{resource:str
   if(search) { const field=parsed.data==="projects"?"name":parsed.data==="tasks"||parsed.data==="bugs"||parsed.data==="test-results"?"title":"description"; q=q.ilike(field,`%${search.replace(/[,%()]/g,"")}%`); }
   const {data,error}=await q.limit(250); if(error)return errorResponse("Could not load workspace records.",400);
   let rows:unknown=data;
+  if(parsed.data==="tasks"&&ctx.role!=="administrator"&&data?.length){
+    const taskIds=data.map(row=>row.id);
+    const {data:assignments,error:assignmentError}=await ctx.db.from("task_assignments").select("id,task_id").eq("user_id",ctx.userId).in("task_id",taskIds);
+    if(assignmentError)return errorResponse("Could not load your task assignments.",400);
+    const assignmentByTask=new Map((assignments||[]).map(row=>[row.task_id,row.id]));
+    rows=data.map(row=>({...row,my_assignment_id:assignmentByTask.get(row.id)||null}));
+  }
   if(parsed.data==="bugs") rows=((data||[]) as unknown as Array<Record<string,unknown>&{reported_by:string;status:string}>).map(row=>({...row,can_edit:row.reported_by===ctx.userId&&["Open","Reopened"].includes(row.status)}));
   if(parsed.data==="submissions"&&data?.length){
-    const submissions=data as Array<{id:string;task_id:string}>;
+    const submissions=data as Array<{id:string;task_id:string;submitted_by:string;status:string;withdrawn_at:string|null}>;
     const ids=submissions.map(row=>row.id);
     const {data:links,error:linkError}=await ctx.db.from("submission_files").select("submission_id,project_file_id").in("submission_id",ids);
     if(linkError)return errorResponse("Could not load submission attachments. Apply the submission workflow migration.",400);
@@ -81,7 +88,7 @@ export async function GET(request:Request,{params}:{params:Promise<{resource:str
     const {data:taskRows,error:taskError}=taskIds.length?await ctx.db.from("tasks").select("id,title").in("id",taskIds):{data:[],error:null};
     if(taskError)return errorResponse("Could not load task details for submissions.",400);
     const taskNames=new Map((taskRows||[]).map(task=>[task.id,task.title]));
-    rows=submissions.map(row=>({...row,task_title:taskNames.get(row.task_id)||"Assigned task",attachments:bySubmission.get(row.id)||[]}));
+    rows=submissions.map(row=>({...row,task_title:taskNames.get(row.task_id)||"Assigned task",attachments:bySubmission.get(row.id)||[],can_withdraw:row.submitted_by===ctx.userId&&row.status==="Pending"&&!row.withdrawn_at}));
   }
   return NextResponse.json({data:rows});
 }
@@ -157,11 +164,32 @@ export async function PATCH(request:Request,{params}:{params:Promise<{resource:s
 export async function DELETE(request:Request,{params}:{params:Promise<{resource:string}>}) {
   const {resource:raw}=await params; const parsed=resourceSchema.safeParse(raw); if(!parsed.success)return errorResponse("Unknown workspace resource.",404);
   const ctx=await context(); if("error" in ctx)return ctx.error;
-  if(ctx.role!=="administrator")return errorResponse("Administrator access required.",403);
   const id=new URL(request.url).searchParams.get("id"); if(!id||!z.string().uuid().safeParse(id).success)return errorResponse("A valid record id is required.",400);
-  const resource=parsed.data; const tables={projects:"projects",tasks:"tasks",bugs:"bug_reports",members:"project_members",assignments:"task_assignments"} as const;
+  const resource=parsed.data;
+  if(resource==="assignments"){
+    if(ctx.role!=="administrator"&&ctx.role!=="developer"&&ctx.role!=="tester")return errorResponse("This assignment cannot be removed by your role.",403);
+    let q=ctx.db.from("task_assignments").delete().eq("id",id);
+    if(ctx.role!=="administrator")q=q.eq("user_id",ctx.userId);
+    const {data,error}=await q.select("id").maybeSingle();if(error)return errorResponse("Could not remove this assignment.",400);if(!data)return errorResponse("Assignment not found or it does not belong to your account.",404);return NextResponse.json({deleted:true});
+  }
+  if(resource==="submissions"){
+    if(ctx.role==="administrator")return errorResponse("Administrators review submissions instead of withdrawing them.",403);
+    const {data,error}=await ctx.db.rpc("withdraw_workspace_submission",{p_submission_id:id});if(error)return errorResponse(error.message,403);return NextResponse.json({data});
+  }
+  if(ctx.role!=="administrator")return errorResponse("Administrator access required.",403);
+  if(resource==="projects"){
+    const {data:files,error:fileError}=await ctx.db.from("project_files").select("id,storage_path,file_name,file_type,file_size").eq("project_id",id);
+    if(fileError)return errorResponse("Could not prepare project file cleanup.",400);
+    if((files||[]).length>100||(files||[]).reduce((total,file)=>total+Number(file.file_size||0),0)>100*1024*1024)return errorResponse("This project has more than 100 files or more than 100 MiB of stored files. Remove some files first so deletion can safely back them up and restore them if needed.",413);
+    const snapshots:Array<{path:string;name:string;type:string;body:Blob}>=[];
+    for(const file of files||[]){const {data,error}=await ctx.db.storage.from("project-files").download(file.storage_path);if(error||!data)return errorResponse(`Project file ${file.file_name} could not be backed up for safe deletion; no project data was removed.`,409);snapshots.push({path:file.storage_path,name:file.file_name,type:file.file_type,body:data});}
+    if(snapshots.length){const {error}=await ctx.db.storage.from("project-files").remove(snapshots.map(file=>file.path));if(error){const restored=await Promise.all(snapshots.map(file=>ctx.db.storage.from("project-files").upload(file.path,file.body,{contentType:file.type,upsert:true})));return errorResponse(restored.some(item=>item.error)?"Storage cleanup failed and one or more objects could not be restored; administrator repair is required.":"Storage cleanup failed; project records and files were restored.",409);}}
+    const {data,error}=await ctx.db.rpc("delete_workspace_project_safely",{target_project:id});
+    if(error||data!==true){const restored=await Promise.all(snapshots.map(file=>ctx.db.storage.from("project-files").upload(file.path,file.body,{contentType:file.type,upsert:true})));if(restored.some(item=>item.error))return errorResponse("Project deletion was blocked and one or more files could not be restored; administrator repair is required.",409);return errorResponse(error?"Project deletion failed; project files were restored.":"This project has submission history and was kept intact. Archive it to preserve approvals and feedback.",error?400:409);}
+    return NextResponse.json({deleted:true,files_removed:snapshots.length});
+  }
+  const tables={tasks:"tasks",bugs:"bug_reports",members:"project_members"} as const;
   if(!(resource in tables))return errorResponse("This record cannot be deleted through this endpoint.",405);
-  if(resource==="projects")return errorResponse("Projects are archived to preserve linked files and history.",405);
   if(resource==="tasks") { const {data,error}=await ctx.db.rpc("delete_workspace_task_safely",{target_task:id});if(error)return errorResponse("Could not safely delete this task.",400);if(data!==true)return errorResponse("This task has submissions and must be retained for review history.",409);return NextResponse.json({deleted:true}); }
   const {data,error}=await ctx.db.from(tables[resource as keyof typeof tables]).delete().eq("id",id).select("id").maybeSingle(); if(error)return errorResponse("Could not delete this record.",400); if(!data)return errorResponse("Record not found.",404); return NextResponse.json({deleted:true});
 }

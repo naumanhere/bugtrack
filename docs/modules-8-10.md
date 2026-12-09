@@ -9,8 +9,9 @@ Apply migrations in order in the Supabase SQL Editor or using the Supabase CLI:
 1. `supabase/migrations/20261205000000_role_requests.sql` (if not already applied).
 2. `supabase/migrations/20261206000000_workspace_modules.sql`.
 3. `supabase/migrations/20261206010000_submission_workflow.sql`.
+4. `supabase/migrations/20261208000000_project_task_improvements.sql`.
 
-The second migration creates the workspace tables, constraints, indexes, RLS policies, non-API-exposed authorization helpers in the `private` schema, workflow RPC functions, and the private `project-files` bucket. The third migration adds attachment links, makes the submission RPC the only assignee path to `Submitted`, and makes an administrator's approval set the task to `Completed`. Both migrations are additive and can be rerun. They do not include a service-role key or automatically apply themselves to a hosted project. Review them against the live schema before executing.
+The second migration creates the workspace tables, constraints, indexes, RLS policies, authorization helpers, workflow RPC functions, and private `project-files` bucket. The third migration adds submission attachments and locks `Submitted` behind the submission workflow. The fourth migration adds submission withdrawal audit fields and RPCs, permits members to delete only their own task-assignment rows, and adds safe administrator project deletion. Project deletion preserves projects with submission history; task deletion continues to preserve tasks with submission history. The fourth migration is additive and does not delete existing records. None of the migrations includes a service-role key or automatically applies itself to a hosted project. Review them against the live schema before executing.
 
 After the migration, run these checks:
 
@@ -84,7 +85,7 @@ where prj.name ilike '%AI tracking%'
   and p.full_name ilike '%Abdullah%';
 ```
 
-Project deletion is disabled at the database policy level; archive projects to preserve file objects and history. Project file uploads are private, constrained to a project UUID storage prefix, stored with generated object names, and mirrored in `project_files`. API uploads remove the Storage object if metadata insertion fails. File deletion restores the object if metadata removal fails. Download and preview links are signed for 60 seconds; download links request attachment disposition.
+Project deletion uses an admin-only RPC, removes private Storage objects with a restore path if the database deletion fails, and refuses projects that contain submission history. Task deletion cascades assignment rows and detaches bug/test rows while retaining those records; it refuses tasks with submission history. Project file uploads are private, constrained to a project UUID storage prefix, stored with generated object names, and mirrored in `project_files`. API uploads remove the Storage object if metadata insertion fails. File deletion restores the object if metadata removal fails. Download and preview links are signed for 60 seconds; download links request attachment disposition.
 
 File types can only be further restricted from the set configured by the migration. `BUGTRACK_MAX_UPLOAD_BYTES` can reduce the 50 MiB bucket limit. `BUGTRACK_ALLOWED_FILE_TYPES` accepts a comma-separated MIME type allowlist and cannot add MIME types beyond the bucket. Restart the application after changing these server-side environment values.
 
@@ -92,4 +93,4 @@ PDF, DOCX, text/source, and common image files have previews using the existing 
 
 ## Current workspace verification
 
-`npm run typecheck`, `npm run lint`, `npm run test`, and `npm run build` are the project checks. Supabase REST metadata access is insufficient for authenticated schema inspection, and the Supabase CLI is not installed, so database/Storage CRUD and live RLS tests require the manual rollout and account checks above. Apply migration `20261206010000_submission_workflow.sql` after the workspace migration before using submission attachments or the new submission RPC.
+`npm run typecheck`, `npm run lint`, `npm run test`, and `npm run build` are the project checks. Supabase REST metadata access is insufficient for authenticated schema inspection, and the Supabase CLI is not installed, so database/Storage CRUD and live RLS tests require the manual rollout and account checks above. Apply `20261206010000_submission_workflow.sql` after the workspace migration and `20261208000000_project_task_improvements.sql` last to enable submission withdrawal, member assignment removal and project deletion.
